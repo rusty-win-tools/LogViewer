@@ -1,0 +1,65 @@
+<p align="center"><img src="docs/images/banner.svg" width="100%" alt="Rusty Log Viewer: Follow, filter and inspect local logs"></p>
+<h1 align="center"><img src="docs/images/icon.svg" width="40" height="40" align="middle" alt=""> Rusty Log Viewer</h1>
+<p align="center"><a href="#windows-downloads">Install</a> &middot; <a href="#read-and-follow">Read and follow</a> &middot; <a href="#privacy">Privacy</a> &middot; <a href="#build">Build</a> &middot; <a href="https://github.com/rusty-win-tools/LogViewer/blob/main/docs/images/icon.ico?raw=true">Windows icon</a></p>
+
+Browse large local logs, follow live writes and save the lines that matter. The app builds a sparse index in the background and reads matching pages on demand; it doesn't keep the whole file in memory.
+
+## Windows downloads
+
+Sign in to GitHub with access to this repository. Check **Settings > System > About > System type** if you're unsure which file to use.
+
+| Your PC | Installer | Portable |
+| --- | --- | --- |
+| Intel or AMD (x64) | [Install x64](https://github.com/rusty-win-tools/LogViewer/releases/latest/download/LogViewer-windows-x64.msi) | [x64 ZIP](https://github.com/rusty-win-tools/LogViewer/releases/latest/download/LogViewer-windows-x64.zip) |
+| Windows on Arm (ARM64) | [Install ARM64](https://github.com/rusty-win-tools/LogViewer/releases/latest/download/LogViewer-windows-arm64.msi) | [ARM64 ZIP](https://github.com/rusty-win-tools/LogViewer/releases/latest/download/LogViewer-windows-arm64.zip) |
+
+- **Installer:** Close the app before updating. Run the MSI, then open **Rusty Log Viewer** from Start. It installs for your account only. Uninstall in **Settings > Apps** without removing your data or portable copies.
+- **Portable:** Extract the ZIP to a folder and run `LogViewer.exe`. No setup is required.
+
+The [latest release](https://github.com/rusty-win-tools/LogViewer/releases/latest) includes standalone executables and checksums.
+To check a download, compare its `Get-FileHash` result in PowerShell with the entry for that filename in `SHA256SUMS.txt`.
+
+Requires Windows 10 or 11 (x64 or ARM64), a graphics driver supporting OpenGL and read access to the log. No administrator rights required.
+
+## Read and follow
+
+1. **Ctrl+O** opens a file, or drop one local text file onto the window. The index grows as the file is read. **Ctrl+W** closes it and stops indexing. **F5** refreshes or retries, including when paused.
+2. **Follow** selects the latest matching line. Selecting an earlier row or navigating turns Follow off but keeps live polling on. **End** follows again. **Space** outside a text field or **Pause** freezes the read boundary; **Resume** catches up. Indexing the captured bytes can finish while paused.
+3. Press **Ctrl+F** to filter. Text is literal by default. Enable **Aa** for case sensitivity or **Regex** for Rust regular expressions (no lookaround or backreferences). Choose a severity or use **Warn +** for warnings through fatal errors, **Error +** for errors and fatal lines. **Esc** in the filter box resets all filters.
+4. Use **Up/Down**, **Shift+F3/F3**, **Home** or **Page Up/Down** to browse matches. A page holds up to 128 rows; numbers beside rows are original line numbers. **Ctrl+G**, a line number and **Enter** jump to a visible original line. Clear the filters if it is hidden.
+5. Double-click a row or use **F4** to inspect text, size and byte offset. Toggle **JSON** for a recognized single-line object, array or message ending in an object. Long details have segment controls. **Ctrl+B** toggles the sidebar.
+
+## Keep and export
+
+- **Ctrl+Shift+C** copies the displayed line as text without its line ending. The JSON panel also has a separate formatted-copy button.
+- **Ctrl+D** toggles a bookmark. **Bookmarks** keeps text as it appeared when saved, including a provisional line, even across rotation or opening a different log. **Show in log** clears filters and jumps to a bookmark in the current file generation. Snapshots live only for this session (500 items or 16 MiB of text, including formatted details). Export before closing.
+- **Export** offers all matches, just the selected line, or all bookmarks. **Ctrl+S** exports matches after indexing, or bookmarks on that page. Choose a **new** local filename. Source exports retain the full original bytes and line endings at the captured boundary, even for long lines. Bookmarks export as UTF-8 text with CRLF separators. Existing files are never overwritten. Cancel an export in progress using **Cancel export**.
+
+## File behavior and limits
+
+- UTF-8 text, optional UTF-8 BOM, LF or CRLF. Binary-looking or UTF-16 headers are rejected. Invalid or incomplete UTF-8 is shown with replacement characters. An ellipsis next to the last line number means it has no final newline. Later writes revise this line rather than duplicating it.
+- The viewer checks for appends about every 650 ms when caught up. File identity, length, modification time and boundary samples detect replacement and truncation. If a previously open path disappears, it retries while live. A replacement starts a fresh index; the viewer doesn't merge archived files or capture every intermediate rotation. Pausing is not a backup. Unusual in-place rewrites outside the sampled regions may require **F5**.
+- Filters run per physical line, not across lines. Level detection uses common JSON fields and recognizable tokens near the start of the line. A filter can be up to 512 characters. Changing it rescans the captured bytes. The index stops at two million blocks (up to 256 lines or 256 KiB per block, with oversized records handled separately).
+- Search and text display use the first 256 KiB of oversized records, including any line ending. Clipped or lossy text cannot be bookmarked; export the selected line instead. JSON formatting is optional for parseable input up to 64 KiB and formatted output up to 512 KiB. Use raw text for original ordering or numeric formatting.
+- Local drive paths only. Links, offline placeholders, network and device paths aren't supported. Another program can deny read access. Export requires write permission and enough space in the destination folder.
+
+## Privacy
+
+The viewer works offline, never uploads logs and does not modify the source. Paths, filters, the index and bookmarks remain in memory. Appearance and the running-instance lock use `%LOCALAPPDATA%\Rusty\LogViewer`. Windows manages its own file-picker and clipboard history. Copies and exports can contain sensitive data and are not redacted.
+
+## Build
+
+Use current stable Rust (MSVC), Visual Studio C++ Build Tools and the Windows SDK including `rc.exe`. In PowerShell from this folder run `cargo test --locked` for synthetic fixture tests and `.\release.ps1` for the native executable and portable archive. To target another processor, install the corresponding Rust MSVC target and Visual Studio tools and pass `-Architecture arm64` or `-Architecture x64` to `.\release.ps1`. Building may download dependencies; running requires no internet access.
+
+### Build the Windows installer
+
+From the repository root in PowerShell 7.3 or later, with the .NET 8 SDK or newer:
+
+```powershell
+.\release.ps1 -Architecture x64
+.\installer\build.ps1 -Architecture x64
+```
+
+Use `arm64` in both commands for Windows on Arm. The installer script restores WiX 5.0.2
+in a temporary folder and checks the packaged executable against the ZIP before writing
+the MSI to `dist`.
