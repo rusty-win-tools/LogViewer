@@ -47,6 +47,25 @@ Requires Windows 10 or 11 (x64 or ARM64), a graphics driver supporting OpenGL an
 
 The viewer works offline, never uploads logs and does not modify the source. Paths, filters, the index and bookmarks remain in memory. Appearance and the running-instance lock use `%LOCALAPPDATA%\Rusty\LogViewer`. Windows manages its own file-picker and clipboard history. Copies and exports can contain sensitive data and are not redacted.
 
+## Worksets and offline guide
+
+Open **Worksets** from the sidebar or press **Ctrl+Alt+J**. Search page names,
+saved worksets and the built-in guide. Press Enter to open the first matching page.
+Choose **Build**, add pages in the order you use them, rearrange the steps and
+save a named workset. Reopen it under **Saved** and choose a step to go there.
+Press **Ctrl+Alt+J** again to pick up at the next step. A step changes the view;
+it never automatically runs a command. Up to 24 worksets are stored locally in
+`worksets.txt` alongside appearance settings.
+
+To reuse inputs, drop them into the app first. **Attach last drop** adds up to
+64 local paths to a draft. Saving records the paths in plain text, not the files
+or unsaved changes. Review the list and use **Open inputs in this view** to send
+it through the normal drop handler. Existing format and item limits still apply.
+Removing a workset never removes source files.
+
+From Hub or a shortcut, `LogViewer.exe --handoff "C:\Example\input"` routes local
+paths through the same import flow at startup. Use supported input types only.
+
 ## Build
 
 Use current stable Rust (MSVC), Visual Studio C++ Build Tools and the Windows SDK including `rc.exe`. In PowerShell from this folder run `cargo test --locked` for synthetic fixture tests and `.\release.ps1` for the native executable and portable archive. To target another processor, install the corresponding Rust MSVC target and Visual Studio tools and pass `-Architecture arm64` or `-Architecture x64` to `.\release.ps1`. Building may download dependencies; running requires no internet access.
