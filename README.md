@@ -54,6 +54,13 @@ Requires Windows 10 or 11 (x64 or ARM64), a graphics driver supporting OpenGL an
 
 The viewer works offline, never uploads logs and does not modify the source. Paths, filters, the index and bookmarks remain in memory. Appearance and the running-instance lock use `%LOCALAPPDATA%\Rusty\LogViewer.WinUI`. Windows manages its own file-picker and clipboard history. Copies and exports can contain sensitive data and are not redacted.
 
+## App updates
+
+**App updates > Check for updates** compares this copy with the latest stable release on GitHub.
+Turn on **Check automatically** for daily checks while the app is open and an in-app notice for each new version.
+Checks are optional and off by default. They request only this app's public release address, never upload
+your files or install anything. Check preferences and results are saved locally.
+
 ## Worksets and offline guide
 
 Open **Worksets** from the sidebar or press **Ctrl+Alt+J**. Search page names,
