@@ -8,7 +8,7 @@ namespace RustyPreview;
 
 public sealed partial class MainWindow
 {
-    private readonly List<(ColumnDefinition Column, Border Panel)> detailPanels = [];
+    private readonly List<Action> detailPanels = [];
     private bool showDetails = true;
     private Inspection? savedInspection;
     private (long Generation, long Number)? lastBookmark;
@@ -89,12 +89,12 @@ public sealed partial class MainWindow
     private void DisplayDetails(bool visible)
     {
         showDetails = visible;
-        foreach (var (column, panel) in detailPanels)
-        {
-            column.MinWidth = visible ? 282 : 0;
-            column.Width = visible ? new GridLength(4, GridUnitType.Star) : new GridLength(0);
-            panel.Visibility = ShowIf(visible);
-        }
+        RefreshDetailLayout();
+    }
+
+    private void RefreshDetailLayout()
+    {
+        foreach (var fit in detailPanels) fit();
     }
 
     private static void ShowDetailPage(string text, TextBox viewer, Grid controls)
@@ -112,6 +112,7 @@ public sealed partial class MainWindow
         var nextPart = IconButton("\uE76C", "Next part of this line");
         var position = Caption("");
         position.VerticalAlignment = VerticalAlignment.Center;
+        position.HorizontalAlignment = HorizontalAlignment.Center;
         void Render()
         {
             int end = index + 1 == offsets.Count ? text.Length : offsets[index + 1];
@@ -260,18 +261,45 @@ public sealed partial class MainWindow
 
     private static ScrollViewer ShortcutGuide()
     {
-        var content = new StackPanel { Spacing = 10 };
-        foreach (var (title, lines) in new (string, string[])[]
+        static Border Group(string title, params (string Key, string Action)[] commands)
         {
-            ("Source", ["Ctrl+O   Open a local text log", "Ctrl+W   Close the active log", "F5   Reindex the file", "Space   Pause or resume polling from the log list", "The log stays live on other pages unless you pause it."]),
-            ("Find and navigate", ["Ctrl+F   Filter by text, case, regex or level", "Esc in filter   Reset all filters", "Ctrl+G   Go to an original line number", "F3 / Shift+F3   Next or previous match or bookmark", "Home / End   First match or follow latest", "Page Up / Page Down   Move between match pages"]),
-            ("Inspect and keep", ["F4 / Enter in list   Toggle details", "Ctrl+D   Toggle a bookmark or remove a saved snapshot", "Ctrl+Shift+C   Copy the raw display text", "Ctrl+S   Export all matches on Log or all snapshots on Bookmarks"])
-        })
-        {
-            var group = new StackPanel { Spacing = 6, Children = { Heading(title) } };
-            foreach (string line in lines) group.Children.Add(new TextBlock { Text = line, TextWrapping = TextWrapping.Wrap });
-            content.Children.Add(Card(group));
+            var group = new StackPanel { Spacing = 10, Children = { Heading(title) } };
+            foreach (var (key, action) in commands)
+            {
+                var shortcut = Caption(key);
+                shortcut.TextWrapping = TextWrapping.Wrap;
+                shortcut.VerticalAlignment = VerticalAlignment.Center;
+                group.Children.Add(RustyUi.Cells((shortcut, 1), (new TextBlock { Text = action, TextWrapping = TextWrapping.Wrap }, 1.8)));
+            }
+            return Card(group);
         }
-        return new ScrollViewer { Content = content };
+        var groups = RustyUi.Tiles(new FrameworkElement[]
+        {
+            Group("Source",
+                ("Ctrl+O", "Open a local text log"),
+                ("Ctrl+W", "Close the active log"),
+                ("F5", "Reindex the file"),
+                ("Space in list", "Pause or resume polling")),
+            Group("Filter and find",
+                ("Ctrl+F", "Filter by text, case, regex or level"),
+                ("Esc in filter", "Reset all filters"),
+                ("Ctrl+G", "Go to an original line number"),
+                ("F3 / Shift+F3", "Next or previous match or bookmark")),
+            Group("Navigate",
+                ("Home / End", "First match or follow latest"),
+                ("Page Up / Page Down", "Move between match pages"),
+                ("F4 / Enter in list", "Toggle line details"),
+                ("Ctrl+1 / Ctrl+2", "Switch between Log and Bookmarks")),
+            Group("Keep and share",
+                ("Ctrl+D", "Toggle a bookmark or remove a saved snapshot"),
+                ("Ctrl+Shift+C", "Copy the raw display text"),
+                ("Ctrl+S", "Export all matches on Log or all snapshots on Bookmarks"))
+        }, 380, 2);
+        var note = Caption("The log stays live on other pages unless you pause it.");
+        note.TextWrapping = TextWrapping.Wrap;
+        return new ScrollViewer
+        {
+            Content = new StackPanel { Spacing = 12, Padding = new(0, 0, 8, 8), Children = { groups, note } }
+        };
     }
 }
