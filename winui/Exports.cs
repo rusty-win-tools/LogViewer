@@ -7,14 +7,15 @@ namespace RustyPreview;
 public sealed partial class MainWindow
 {
     private readonly DispatcherTimer exportTimer = new() { Interval = TimeSpan.FromMilliseconds(200) };
-    private readonly List<(Grid Command, Grid Progress, ProgressBar Value, ComboBox Scope, TextBox Name, ComboBox Extension)> exportBars = [];
+    private readonly List<(Grid Command, Grid Progress, ProgressBar Value, ComboBox Scope, TextBox Name, ComboBox Extension, bool Saved)> exportBars = [];
     private bool exporting;
 
     private Grid ExportBar(bool saved)
     {
         var scope = new ComboBox { ItemsSource = saved ? new[] { "Bookmarks" } : new[] { "All matches", "Selected line", "Bookmarks" }, SelectedIndex = 0 };
         AutomationProperties.SetName(scope, "Lines to export");
-        var name = new TextBox { Text = saved ? "Bookmarks" : "Log extract", MaxLength = 120 };
+        var name = new TextBox { Text = saved ? "Bookmarks" : "Log extract", MaxLength = 120,
+            PlaceholderText = "File name", IsSpellCheckEnabled = false };
         AutomationProperties.SetName(name, "New log name without extension");
         var extension = new ComboBox { ItemsSource = new[] { ".log", ".txt" }, SelectedIndex = saved ? 1 : 0 };
         AutomationProperties.SetName(extension, "Export file extension");
@@ -23,24 +24,32 @@ public sealed partial class MainWindow
             string kind = saved || scope.SelectedIndex == 2 ? "bookmarks" : scope.SelectedIndex == 0 ? "matches" : "selected";
             await StartExportAsync(kind, name.Text.Trim(), (string)extension.SelectedItem);
         });
-        var command = Row(scope, name, Across(extension, start));
+        var fields = Row(saved ? RustyUi.Cell("File name", muted: true) : scope, name, extension);
+        var command = RustyUi.Pair(fields, start, 510, 2.6);
+        start.HorizontalAlignment = HorizontalAlignment.Stretch;
         var value = new ProgressBar { Maximum = 1, VerticalAlignment = VerticalAlignment.Center };
+        AutomationProperties.SetName(value, "Log export progress");
         var cancel = ActionButton("Cancel export", async () => { await CallAsync(new { op = "cancel" }); });
-        var progress = Row(Caption("Exporting…"), value, cancel);
+        var progress = Row(RustyUi.Cell("Exporting…", muted: true), value, cancel);
         progress.Visibility = Visibility.Collapsed;
-        exportBars.Add((command, progress, value, scope, name, extension));
+        exportBars.Add((command, progress, value, scope, name, extension, saved));
         return new Grid { Children = { command, progress } };
+    }
+
+    private void UpdateExportLayout()
+    {
+        foreach (var bar in exportBars)
+        {
+            bar.Command.Visibility = ShowIf(!exporting && (!bar.Saved || bookmarkCount != 0));
+            bar.Progress.Visibility = ShowIf(exporting);
+        }
     }
 
     private void SetExporting(bool running)
     {
         exporting = running;
-        foreach (var bar in exportBars)
-        {
-            bar.Command.Visibility = ShowIf(!running);
-            bar.Progress.Visibility = ShowIf(running);
-            bar.Value.Value = 0;
-        }
+        UpdateExportLayout();
+        foreach (var bar in exportBars) bar.Value.Value = 0;
         if (running) exportTimer.Start(); else exportTimer.Stop();
     }
 

@@ -20,17 +20,21 @@ public sealed partial class MainWindow
     private static readonly JsonSerializerOptions LogJson = new(JsonSerializerDefaults.Web);
     private readonly SemaphoreSlim logGate = new(1, 1);
     private readonly DispatcherTimer watch = new();
-    private readonly TextBox filter = new() { PlaceholderText = "Filter lines…", MaxLength = 512, IsSpellCheckEnabled = false };
-    private readonly CheckBox matchCase = new() { Content = "Case" };
-    private readonly CheckBox regex = new() { Content = "Regex" };
+    private readonly TextBox filter = new() { PlaceholderText = "Filter lines (Ctrl+F)", MaxLength = 512, IsSpellCheckEnabled = false };
+    private readonly CheckBox matchCase = new() { Content = "Match case", MinWidth = 0 };
+    private readonly CheckBox regex = new() { Content = "Regex", MinWidth = 0 };
     private readonly ComboBox severity = new() { Width = 115 };
-    private readonly TextBlock sourceName = Caption("Open a local UTF-8 log to start following writes.");
+    private readonly TextBlock sourceName = Label("");
+    private readonly TextBlock sourcePath = Caption("");
     private readonly TextBlock scanStatus = Caption("No file open");
+    private readonly TextBlock matchCount = RustyUi.Cell("", numeric: true, muted: true);
+    private readonly TextBlock scannedBytes = RustyUi.Cell("", numeric: true, muted: true);
     private readonly ProgressBar scanProgress = new() { Maximum = 1, Visibility = Visibility.Collapsed };
     private readonly TextBox lineNumber = new() { PlaceholderText = "Line #", Width = 104, MaxLength = 18 };
     private readonly TextBlock pageStatus = Caption("");
     private readonly ListView logRows = new();
     private readonly ContentControl logDetail = DetailHost();
+    private readonly ContentControl noMatches = DetailHost();
     private readonly ListView savedRows = new();
     private readonly ContentControl savedDetail = DetailHost();
     private readonly TextBlock savedStatus = Caption("Bookmarks stay in memory for this session.");
@@ -38,18 +42,14 @@ public sealed partial class MainWindow
     private readonly Button next = IconButton("\uE76C", "Next page");
     private readonly Button pause = new() { Content = "Pause" };
     private readonly Button follow = new() { Content = "Follow" };
-    private readonly Grid logBody = new() { RowSpacing = 10 };
+    private readonly Grid logBody = new() { RowSpacing = 8 };
     private readonly ContentControl liveControls = new()
     {
         HorizontalContentAlignment = HorizontalAlignment.Stretch,
         VerticalContentAlignment = VerticalAlignment.Stretch
     };
-    private readonly Border welcome = Card(new StackPanel { Spacing = 12, Children =
-    {
-        Heading("Follow a local log"),
-        new TextBlock { Text = "Open or drop one local UTF-8 log to index it in pages. Filter by text, regex or severity, then select a matching line to inspect it.", TextWrapping = TextWrapping.Wrap },
-        Caption("Read-only  ·  No uploads  ·  Bookmarks live in memory until you close the app")
-    }});
+    private readonly Border welcome = RustyUi.Empty("\uE8A5", "Follow a local log",
+        "Drop one UTF-8 file here or press Ctrl+O. Filter lines as they arrive and keep snapshots with Ctrl+D. The source is read-only and bookmarks stay in memory until you close.");
     private Frame? frame;
     private SavedLine[] marks = [];
     private bool painting, retrying, pickingExport, opening, marking, preferJson;
@@ -57,26 +57,73 @@ public sealed partial class MainWindow
     private bool watchingPage => logPage == 0;
     private int bookmarkCount;
 
-    private static ContentControl DetailHost() => new() { HorizontalContentAlignment = HorizontalAlignment.Stretch };
-
-    private static StackPanel Across(params UIElement[] items)
+    private static ContentControl DetailHost() => new()
     {
-        var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        foreach (var item in items) panel.Children.Add(item);
-        return panel;
+        HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch
+    };
+
+    private static Grid LineColumns(FrameworkElement number, FrameworkElement level, FrameworkElement message)
+    {
+        var row = RustyUi.Cells((number, 1), (level, .8), (message, 4.4));
+        row.ColumnDefinitions[0].MinWidth = 68;
+        row.ColumnDefinitions[0].MaxWidth = 104;
+        row.ColumnDefinitions[1].MinWidth = 50;
+        row.ColumnDefinitions[1].MaxWidth = 70;
+        return row;
     }
 
-    private Grid Split(ListView list, ContentControl detail)
+    private Grid Split(ListView list, ContentControl detail, FrameworkElement empty)
     {
-        var split = new Grid { ColumnSpacing = 12 };
-        split.ColumnDefinitions.Add(new() { Width = new GridLength(6, GridUnitType.Star) });
-        split.ColumnDefinitions.Add(new() { Width = new GridLength(4, GridUnitType.Star), MinWidth = 282 });
-        split.Children.Add(list);
-        var card = Card(new ScrollViewer { Content = detail });
-        Grid.SetColumn(card, 1);
-        split.Children.Add(card);
-        detailPanels.Add((split.ColumnDefinitions[1], card));
+        list.ItemContainerStyle = StyleFor("ResultItem");
+        var table = new Grid { RowSpacing = 3 };
+        var header = RustyUi.Inset(LineColumns(RustyUi.Cell("Line", numeric: true, muted: true),
+            RustyUi.Cell("Level", muted: true), RustyUi.Cell("Message", muted: true)));
+        header.Padding = new(12, 6, 14, 6);
+        Place(table, header);
+        Place(table, list, true);
+        var card = Card(detail);
+        var split = RustyUi.Cells((table, 1.62), (card, 1));
+        split.RowDefinitions.Add(new());
+        split.RowDefinitions.Add(new());
+        Grid.SetColumnSpan(empty, 2);
+        split.Children.Add(empty);
+        void Fit()
+        {
+            bool hasRows = list.Items.Count != 0;
+            bool visible = showDetails && hasRows;
+            bool stack = visible && split.ActualWidth < 755;
+            empty.Visibility = ShowIf(!hasRows);
+            table.Visibility = ShowIf(hasRows);
+            card.Visibility = ShowIf(visible);
+            Grid.SetColumnSpan(table, visible && !stack ? 1 : 2);
+            Grid.SetColumnSpan(card, stack ? 2 : 1);
+            Grid.SetColumn(card, stack ? 0 : 1);
+            Grid.SetRow(card, stack ? 1 : 0);
+            split.RowDefinitions[1].Height = stack ? new GridLength(.92, GridUnitType.Star) : new GridLength(0);
+            split.RowSpacing = stack ? 12 : 0;
+            split.MinHeight = !hasRows ? 125 : stack ? 510 : 205;
+        }
+        split.SizeChanged += (_, _) => Fit();
+        detailPanels.Add(Fit);
+        Fit();
         return split;
+    }
+
+    // Keep the virtualized list or text editor bounded; scroll the whole page only when the controls no longer fit.
+    private static ScrollViewer FitSurface(Grid page, FrameworkElement workspace)
+    {
+        var scroll = new ScrollViewer { Content = page };
+        var chrome = page.Children.OfType<FrameworkElement>().Where(child => child != workspace).ToArray();
+        void Fit()
+        {
+            double fixedHeight = chrome.Sum(c => c.Visibility == Visibility.Visible ? c.ActualHeight : 0) + page.RowSpacing * chrome.Length;
+            workspace.Height = Math.Max(workspace.MinHeight, Math.Floor(scroll.ActualHeight - fixedHeight));
+        }
+        workspace.Height = workspace.MinHeight;
+        scroll.SizeChanged += (_, _) => Fit();
+        workspace.RegisterPropertyChangedCallback(FrameworkElement.MinHeightProperty, (_, _) => Fit());
+        foreach (var child in chrome) child.SizeChanged += (_, _) => Fit();
+        return scroll;
     }
 
     private static void Place(Grid panel, FrameworkElement item, bool fill = false)
@@ -100,16 +147,23 @@ public sealed partial class MainWindow
         AutomationProperties.SetName(lineNumber, "Original line number");
         AutomationProperties.SetName(logRows, "Matching log lines");
         AutomationProperties.SetName(savedRows, "Bookmarked lines");
+        AutomationProperties.SetName(scanProgress, "Log indexing progress");
+        pageStatus.TextWrapping = scanStatus.TextWrapping = savedStatus.TextWrapping = TextWrapping.Wrap;
+        ToolTipService.SetToolTip(scanStatus, "Lines longer than 256 KiB are searched and displayed through that limit. Export preserves the original bytes.");
+        sourcePath.IsTextSelectionEnabled = true;
         var open = ActionButton("Open log…", PickLogAsync, true);
         var refresh = ActionButton("Refresh", () => ReadFrameAsync(new { op = "refresh" }));
         var close = ActionButton("Close log", CloseLogAsync);
         close.KeyboardAccelerators.Add(new KeyboardAccelerator { Key = VirtualKey.W, Modifiers = VirtualKeyModifiers.Control });
         pause.Click += async (_, _) => await GuardAsync(() => ReadFrameAsync(new { op = "pause" }));
         follow.Click += async (_, _) => await GuardAsync(() => ReadFrameAsync(new { op = "follow", enabled = frame?.Follow != true }));
-        var source = Row(new FontIcon { Glyph = "\uE8A5", FontSize = 16 }, sourceName, Across(pause, follow, refresh, close));
-        var actions = Across(matchCase, regex, severity, ActionButton("Apply", FilterAsync, true),
+        var source = new StackPanel { Spacing = 2, Children = { sourceName, sourcePath } };
+        var sourceActions = RustyUi.Toolbar(pause, follow, refresh, close);
+        sourceActions.HorizontalAlignment = HorizontalAlignment.Right;
+        var actions = RustyUi.Toolbar(matchCase, regex, severity, ActionButton("Apply", FilterAsync, true),
             ActionButton("Reset", ResetFilterAsync));
-        var filters = Row(new FontIcon { Glyph = "\uE71C", FontSize = 16 }, filter, actions);
+        actions.HorizontalAlignment = HorizontalAlignment.Right;
+        var filters = RustyUi.Pair(filter, actions, 675, .55);
         filter.TextChanging += (_, _) => QueueFilter();
         severity.SelectionChanged += (_, _) => QueueFilter();
         regex.Click += (_, _) => QueueFilter();
@@ -140,13 +194,16 @@ public sealed partial class MainWindow
         var last = IconButton("\uE893", "Last match and follow (End)");
         first.Click += async (_, _) => await GuardAsync(FirstMatchAsync);
         last.Click += async (_, _) => await GuardAsync(() => ReadFrameAsync(new { op = "follow" }));
-        var pager = Row(Across(first, previous, next, last), pageStatus, Across(lineNumber, ActionButton("Go", JumpAsync)));
+        var jump = RustyUi.Toolbar(lineNumber, ActionButton("Go", JumpAsync));
+        jump.HorizontalAlignment = HorizontalAlignment.Right;
+        var pager = RustyUi.Pair(Row(RustyUi.Toolbar(first, previous, next, last), pageStatus, new Grid()), jump, 535, 1.8);
         pageStatus.VerticalAlignment = VerticalAlignment.Center;
-        Place(logBody, source);
+        var lines = Split(logRows, logDetail, noMatches);
+        var counts = RustyUi.Cells((matchCount, 1), (scannedBytes, 1.1));
+        Place(logBody, RustyUi.Pair(source, sourceActions, 640, .68));
         Place(logBody, filters);
-        Place(logBody, scanStatus);
-        Place(logBody, scanProgress);
-        Place(logBody, Split(logRows, logDetail), true);
+        Place(logBody, new StackPanel { Spacing = 5, Children = { RustyUi.Pair(scanStatus, counts, 600, .6), scanProgress } });
+        Place(logBody, lines, true);
         Place(logBody, pager);
         Place(logBody, ExportBar(false));
         logRows.SelectionChanged += async (_, _) =>
@@ -156,8 +213,7 @@ public sealed partial class MainWindow
             await GuardAsync(() => ReadFrameAsync(move));
         };
         EmptyLog();
-        welcome.VerticalAlignment = VerticalAlignment.Top;
-        liveControls.Content = logBody;
+        liveControls.Content = FitSurface(logBody, lines);
         AddPage("Log", "\uE8A5", new Grid { Children = { liveControls, welcome } }, async () =>
         {
             logPage = 0;
@@ -167,16 +223,18 @@ public sealed partial class MainWindow
                 severity.SelectedIndex = 0;
             }
             if (frame != null) await ReadFrameAsync(new { op = "view" });
-        }, Across(DetailsButton(), open));
+        }, RustyUi.Toolbar(DetailsButton(), open));
         var saved = new Grid { RowSpacing = 12 };
+        var snapshots = Split(savedRows, savedDetail, RustyUi.Empty("\uE8A4", "No bookmarks yet",
+            "Select a line in Log and press Ctrl+D. A snapshot stays available even if the source is rotated or closed."));
         Place(saved, savedStatus);
-        Place(saved, Split(savedRows, savedDetail), true);
+        Place(saved, snapshots, true);
         Place(saved, ExportBar(true));
         savedRows.SelectionChanged += async (_, _) =>
         {
             if (!painting) await GuardAsync(ShowSavedAsync);
         };
-        AddPage("Bookmarks", "\uE8A4", saved, async () =>
+        AddPage("Bookmarks", "\uE8A4", FitSurface(saved, snapshots), async () =>
         {
             logPage = 1;
             await LoadSavedAsync();
@@ -194,14 +252,14 @@ public sealed partial class MainWindow
     {
         frame = null;
         watch.Stop();
-        logBody.Visibility = Visibility.Collapsed;
+        liveControls.Visibility = Visibility.Collapsed;
         welcome.Visibility = Visibility.Visible;
         logRows.Items.Clear();
-        sourceName.Text = "Open a local UTF-8 log to start following writes.";
-        scanStatus.Text = "No file open  ·  Nothing is uploaded. Bookmarks are session-only.";
+        sourceName.Text = sourcePath.Text = "";
+        scanStatus.Text = "No file open";
         pageStatus.Text = "";
         scanProgress.Visibility = Visibility.Collapsed;
-        logDetail.Content = new TextBlock { Text = "Select a matching line to see its text, level, byte position and any embedded JSON.", TextWrapping = TextWrapping.Wrap };
+        logDetail.Content = null;
     }
 
     private async Task CloseLogAsync()
@@ -323,12 +381,16 @@ public sealed partial class MainWindow
         finally { logGate.Release(); ArmWatch(); }
     }
 
-    private static Grid LineItem(LogRow row)
+    private static Grid LineItem(LogRow row, string? path = null)
     {
-        var number = Caption($"{(row.Marked ? "★ " : "")}{row.Number:N0}{(row.Pending ? "…" : "")}");
-        number.Width = 78;
-        number.VerticalAlignment = VerticalAlignment.Center;
-        var text = new TextBlock { FontFamily = new FontFamily("Cascadia Mono, Consolas"), TextTrimming = TextTrimming.CharacterEllipsis };
+        var number = RustyUi.Cell($"{(row.Marked ? "★ " : "")}{row.Number:N0}{(row.Pending ? "…" : "")}", numeric: true, muted: !row.Marked);
+        var level = RustyUi.Cell(row.Level, muted: row.Level is "Trace" or "Debug" or "Other");
+        if (row.Level is "Warn" or "Error" or "Fatal") level.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
+        var text = new TextBlock
+        {
+            FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 13,
+            TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center
+        };
         if (row.Length > 0)
         {
             text.Inlines.Add(new Run { Text = row.Excerpt[..row.Start] });
@@ -336,37 +398,49 @@ public sealed partial class MainWindow
             text.Inlines.Add(new Run { Text = row.Excerpt[(row.Start + row.Length)..] });
         }
         else text.Text = row.Excerpt.Length == 0 ? "(empty line)" : row.Excerpt;
-        var item = Row(number, text, Caption(row.Level));
-        item.Margin = new(0, 5, 0, 5);
-        AutomationProperties.SetName(item, $"Line {row.Number}, {row.Level}: {row.Excerpt}");
+        ToolTipService.SetToolTip(text, row.Excerpt);
+        FrameworkElement message = path == null ? text :
+            new StackPanel { Spacing = 2, Children = { text, RustyUi.Cell(path, muted: true) } };
+        var item = LineColumns(number, level, message);
+        string description = $"Line {row.Number}, {row.Level}{(row.Pending ? ", partial" : "")}{(row.Marked ? ", bookmarked" : "")}: {row.Excerpt}";
+        AutomationProperties.SetName(item, path == null ? description : $"{description}. {path}");
         return item;
     }
 
     private void PaintLog(Frame state)
     {
-        logBody.Visibility = Visibility.Visible;
+        liveControls.Visibility = Visibility.Visible;
         welcome.Visibility = Visibility.Collapsed;
-        sourceName.Text = state.Path;
-        ToolTipService.SetToolTip(sourceName, state.Path);
+        if (frame?.Path != state.Path)
+        {
+            sourceName.Text = Path.GetFileName(state.Path);
+            sourcePath.Text = state.Path;
+            ToolTipService.SetToolTip(sourceName, state.Path);
+            ToolTipService.SetToolTip(sourcePath, state.Path);
+        }
         pause.Content = state.Paused ? "Resume" : "Pause";
         follow.Content = state.Follow ? "Stop following" : "Follow";
-        scanStatus.Text = $"{(state.Scanning ? "Indexing" : state.Paused ? "Paused" : state.Follow ? "Following" : "Live")}  ·  {state.Matches:N0} matches / {state.Total:N0} lines  ·  {state.Position:N0} / {state.Bytes:N0} bytes" +
+        scanStatus.Text = (state.Scanning ? "Indexing" : state.Paused ? "Paused" : state.Follow ? "Following" : "Live") +
             (state.Partial ? "  ·  Last line partial" : "") +
             (state.Clipped > 0 ? $"  ·  {state.Clipped:N0} clipped" : "");
-        ToolTipService.SetToolTip(scanStatus, scanStatus.Text + "\nLines longer than 256 KiB are searched and displayed through that limit. Export preserves the original bytes.");
+        matchCount.Text = $"{state.Matches:N0} matches / {state.Total:N0} lines";
+        scannedBytes.Text = $"{state.Position:N0} / {state.Bytes:N0} bytes";
         scanProgress.Visibility = ShowIf(state.Scanning);
         scanProgress.Value = (double)state.Position / Math.Max(1, state.Bytes);
         previous.IsEnabled = state.First > 0;
         next.IsEnabled = state.First + state.Rows.Length < state.Matches;
-        pageStatus.Text = state.Matches == 0 ? "No matching lines" : $"Matches {state.First + 1:N0}–{state.First + state.Rows.Length:N0} of {state.Matches:N0}";
+        pageStatus.Text = state.Matches == 0 ? "" : $"Matches {state.First + 1:N0}–{state.First + state.Rows.Length:N0} of {state.Matches:N0}";
         painting = true;
         try
         {
-            if (frame == null || !frame.Rows.SequenceEqual(state.Rows))
+            if (frame?.Generation != state.Generation || frame.First != state.First) logRows.Items.Clear();
+            while (logRows.Items.Count > state.Rows.Length) logRows.Items.RemoveAt(logRows.Items.Count - 1);
+            for (int i = 0; i < state.Rows.Length; i++)
             {
-                logRows.Items.Clear();
-                foreach (var row in state.Rows) logRows.Items.Add(LineItem(row));
+                if (i == logRows.Items.Count) logRows.Items.Add(LineItem(state.Rows[i]));
+                else if (frame?.Rows[i] != state.Rows[i]) logRows.Items[i] = LineItem(state.Rows[i]);
             }
+            if (frame == null || (frame.Rows.Length == 0) != (state.Rows.Length == 0)) RefreshDetailLayout();
             if (state.Rows.Length > 0 && (logRows.SelectedIndex != state.Selected - state.First || state.Follow))
             {
                 logRows.SelectedIndex = (int)(state.Selected - state.First);
@@ -384,21 +458,33 @@ public sealed partial class MainWindow
                 logDetail.Content = InspectionPane(line, toggle);
             }
         }
-        else logDetail.Content = Caption(state.Scanning ? "Indexing…" : "No matching lines.");
+        else
+        {
+            logDetail.Content = null;
+            if (frame == null || frame.Detail != null || frame.Scanning != state.Scanning ||
+                (frame.Total == 0) != (state.Total == 0) || frame.Paused != state.Paused)
+                noMatches.Content = state.Scanning ? RustyUi.Empty("\uE721", "Indexing the log", "Matching lines will appear as the file is read.")
+                    : state.Total == 0 ? RustyUi.Empty("\uE8A5", "No lines yet", state.Paused ? "Resume to follow new writes." : "Waiting for the first line.")
+                    : RustyUi.Empty("\uE721", "No matching lines", "Change the search or level, or select Reset to show every line.");
+        }
         if (state.Notice != null) Notify(state.Notice);
     }
 
-    private StackPanel InspectionPane(Inspection line, Button action)
+    private ScrollViewer InspectionPane(Inspection line, Button action, Button? reveal = null)
     {
-        var pane = new StackPanel { Spacing = 9 };
-        pane.Children.Add(Heading($"Line {line.Number:N0}  ·  {line.Level}"));
-        pane.Children.Add(Caption($"Offset {line.Offset:N0}  ·  {line.Bytes:N0} bytes" + (line.Pending ? "  ·  Partial" : "")));
+        var pane = new Grid { RowSpacing = 8 };
+        var heading = Heading($"Line {line.Number:N0}" + (line.Pending ? "  ·  Partial" : ""));
+        heading.TextWrapping = TextWrapping.Wrap;
+        Place(pane, RustyUi.Toolbar(heading, RustyUi.Badge(line.Level)));
+        Place(pane, RustyUi.Cells((RustyUi.Cell($"Offset {line.Offset:N0}", muted: true), 1.3),
+            (RustyUi.Cell($"{line.Bytes:N0} bytes", numeric: true, muted: true), 1)));
         if (line.Clipped || line.Lossy)
-            pane.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap, Text = "Displayed text is incomplete. Export this line to keep all original bytes." });
+            Place(pane, new TextBlock { TextWrapping = TextWrapping.Wrap, Text = "Displayed text is incomplete. Export this line to keep all original bytes." });
         var json = new CheckBox { Content = "JSON", IsChecked = preferJson };
         AutomationProperties.SetName(json, "Show formatted JSON");
         var viewer = new TextBox { TextWrapping = TextWrapping.Wrap, AcceptsReturn = true, IsReadOnly = true,
-            IsSpellCheckEnabled = false, FontFamily = new FontFamily("Cascadia Mono, Consolas"), Height = 200 };
+            IsSpellCheckEnabled = false, FontFamily = new FontFamily("Cascadia Mono, Consolas"), MinHeight = 115,
+            PlaceholderText = "This line is empty." };
         AutomationProperties.SetName(viewer, "Selected line");
         string Displayed() => json.IsChecked == true && line.Json != null ? line.Json : line.Raw;
         var controls = new Grid();
@@ -406,12 +492,12 @@ public sealed partial class MainWindow
         json.Click += (_, _) => { preferJson = json.IsChecked == true; Render(); };
         Render();
         if (line.Json is string formatted)
-            pane.Children.Add(Row(json, new Grid(), ActionButton("Copy JSON", () => CopyLineAsync(line, formatted))));
-        pane.Children.Add(viewer);
-        pane.Children.Add(controls);
+            Place(pane, RustyUi.Toolbar(json, ActionButton("Copy JSON", () => CopyLineAsync(line, formatted))));
+        Place(pane, viewer, true);
+        Place(pane, controls);
         var copy = ActionButton("Copy raw", () => CopyLineAsync(line, line.Raw));
-        pane.Children.Add(Across(copy, action));
-        return pane;
+        Place(pane, reveal == null ? RustyUi.Toolbar(copy, action) : RustyUi.Toolbar(copy, reveal, action));
+        return FitSurface(pane, viewer);
     }
 
     private async Task LoadSavedAsync()
@@ -430,12 +516,13 @@ public sealed partial class MainWindow
         try
         {
             savedRows.Items.Clear();
-            foreach (var mark in marks)
-                savedRows.Items.Add(new StackPanel { Children = { LineItem(mark.Row), Caption(mark.Path) } });
+            foreach (var mark in marks) savedRows.Items.Add(LineItem(mark.Row, mark.Path));
+            RefreshDetailLayout();
             savedRows.SelectedIndex = Math.Min(index, marks.Length - 1);
             if (savedRows.SelectedItem != null) savedRows.ScrollIntoView(savedRows.SelectedItem);
         }
         finally { painting = false; }
+        UpdateExportLayout();
         await ShowSavedAsync();
     }
 
@@ -445,7 +532,7 @@ public sealed partial class MainWindow
         savedInspection = null;
         if (index < 0 || index >= marks.Length)
         {
-            savedDetail.Content = new TextBlock { Text = "Bookmark a line in Log to keep a snapshot here, even if the file is rotated.", TextWrapping = TextWrapping.Wrap };
+            savedDetail.Content = null;
             return;
         }
         var saved = marks[index];
@@ -455,14 +542,14 @@ public sealed partial class MainWindow
         if (savedRows.SelectedIndex != index || index >= marks.Length || marks[index] != saved ||
             response.Deserialize<Inspection>(LogJson) is not Inspection detail) return;
         savedInspection = detail;
-        var pane = InspectionPane(detail, ActionButton("Remove", ToggleBookmarkAsync));
-        if (frame?.Generation == generation) pane.Children.Add(ActionButton("Show in log", async () =>
+        Button? reveal = null;
+        if (frame?.Generation == generation) reveal = ActionButton("Show in log", async () =>
         {
             if (!await CanClearLogFiltersAsync()) return;
             await ReadFrameAsync(new { op = "reveal", generation, number }, reset: true);
             GoTo(0);
-        }));
-        savedDetail.Content = pane;
+        });
+        savedDetail.Content = InspectionPane(detail, ActionButton("Remove", ToggleBookmarkAsync), reveal);
     }
 
     partial void OnPreviewClosed()
